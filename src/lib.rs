@@ -7,16 +7,18 @@ use base64::{
     engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD},
 };
 use biscuit_embedded::{
-    Decision, Policy, Predicate as P, Query, Request, Root,
+    Algorithms, Decision, Error, Policy, Predicate as P, PublicKey, Query, Request,
     Term::{Bool, Str},
-    Workspace, verify,
+    Trust, Verified, Workspace, verify_with,
 };
 use core::fmt::{self, Write};
 use zeroize::Zeroizing;
 
 const HISTORY: usize = 20;
-const MAX_IDS: usize = 16;
-pub const BLOB: usize = 2 + 64 * MAX_IDS;
+mod records;
+pub use records::BLOB;
+use records::Records;
+pub const KEY_BYTES: usize = 32 + 33 + 49;
 const RAW: usize = 1536;
 const SCRATCH: usize = RAW + 256;
 
@@ -43,6 +45,7 @@ struct Event {
     us: u64,
     stack: u32,
     peak: usize,
+    alg: &'static str,
     op: &'static str,
     status: &'static str,
     prefix: Option<[u8; 8]>,
@@ -53,8 +56,8 @@ struct Event {
 
 pub struct Station {
     name: &'static str,
-    root: [u8; 32],
-    records: [u8; BLOB],
+    roots: [u8; KEY_BYTES],
+    records: Records,
     fault: bool,
     deadline: u64,
     samples: u32,
@@ -80,25 +83,27 @@ impl Write for Buffer<'_> {
     }
 }
 
+struct Authenticated<'a> {
+    token: Verified<'a, &'a [u8]>,
+    tag: u8,
+    alg: &'static str,
+    blocked: bool,
+}
+
 impl Station {
     /// Missing records are represented by [1,0]. Any unreadable blob latches a fault.
-    pub fn new(name: u8, root: [u8; 32], blob: &[u8]) -> Option<Self> {
+    pub fn new(name: u8, roots: [u8; KEY_BYTES], blob: &[u8]) -> Option<Self> {
         let name = match name {
             b'A' => "A",
             b'B' => "B",
             _ => return None,
         };
-        let mut records = [0; BLOB];
-        records[0] = 1;
-        let valid = matches!(blob,[1,n,ids @ ..] if usize::from(*n)<=MAX_IDS && ids.len()==64*usize::from(*n));
-        if valid {
-            records[..blob.len()].copy_from_slice(blob);
-        }
+        let records = Records::decode(blob);
         Some(Self {
             name,
-            root,
-            records,
-            fault: !valid,
+            roots,
+            records: records.unwrap_or_else(Records::empty),
+            fault: records.is_none(),
             deadline: 0,
             samples: 0,
             last: 0,
@@ -107,28 +112,12 @@ impl Station {
         })
     }
 
-    fn contains(&self, id: &[u8; 64]) -> bool {
-        self.records[2..]
-            .as_chunks::<64>()
-            .0
-            .iter()
-            .take(self.records[1] as usize)
-            .any(|saved| saved == id)
-    }
-
-    fn remember(&mut self, id: &[u8; 64], hw: &mut impl Hardware) -> &'static str {
-        if self.contains(id) {
-            return "duplicate";
-        }
-        let i = self.records[1] as usize;
-        if i >= MAX_IDS {
+    fn remember(&mut self, tag: u8, id: &[u8], hw: &mut impl Hardware) -> &'static str {
+        let mut next = self.records;
+        if next.append(tag, id).is_none() {
             return "full";
         }
-        let mut next = self.records;
-        next[1] += 1;
-        let end = 2 + 64 * (i + 1);
-        next[end - 64..end].copy_from_slice(id);
-        if !hw.save(&next[..end]) {
+        if !hw.save(next.bytes()) {
             self.fault = true;
             return "storage";
         }
@@ -136,15 +125,63 @@ impl Station {
         "stored"
     }
 
+    // Only the envelope selects a candidate. Every accepted chain has a
+    // single permitted algorithm, a configured root, no root id and no tiers.
+    #[inline(never)]
+    fn authenticate<'a>(&self, raw: &'a [u8], scratch: &mut [u8]) -> Option<Authenticated<'a>> {
+        let (ed, rest) = self.roots.split_first_chunk::<32>()?;
+        let (small, big) = rest.split_first_chunk::<33>()?;
+        let suites = [
+            (0, "ed25519", PublicKey::Ed25519(ed), Algorithms::ED25519),
+            (1, "p256", PublicKey::P256(small), Algorithms::P256),
+            (
+                2,
+                "p384",
+                PublicKey::P384(big.try_into().ok()?),
+                Algorithms::P384,
+            ),
+        ];
+        for (tag, alg, key, allowed) in suites {
+            let trust = Trust {
+                key,
+                allowed,
+                id: None,
+                min_signature_version: 0,
+                external: Algorithms::NONE,
+            };
+            let mut ids = [&[][..]; 16];
+            let revoked = self.records.matching(tag, &mut ids)?;
+            let (token, blocked) = match verify_with(raw, trust, revoked, scratch) {
+                Ok(token) => (token, false),
+                Err(Error::Algorithm) => continue,
+                // Early revocation may precede the final signature. Verify
+                // the entire chain before publishing even a display prefix.
+                Err(Error::Revoked) => (verify_with(raw, trust, &[], scratch).ok()?, true),
+                Err(_) => return None,
+            };
+            if !token.is_sealed() || !(1..=6).contains(&token.block_count()) {
+                return None;
+            }
+            return Some(Authenticated {
+                token,
+                tag,
+                alg,
+                blocked,
+            });
+        }
+        None
+    }
+
     fn act(&mut self, e: &mut Event, text: &[u8], hw: &mut impl Hardware) -> &'static str {
         match e.op {
             "info" => return "ready",
             "clear" if text == b"CLEAR" => {
-                if !hw.save(&[1, 0]) {
+                let empty = Records::empty();
+                if !hw.save(empty.bytes()) {
                     self.fault = true;
                     return "storage";
                 }
-                self.records[1..].fill(0);
+                self.records = empty;
                 self.deadline = 0;
                 self.fault = false;
                 return "cleared";
@@ -168,26 +205,28 @@ impl Station {
         let start = hw.now();
         let mut scratch = Zeroizing::new([0; SCRATCH]);
         // Require an authenticated final proof before exposing any ID or changing state.
-        let Ok(v) = verify(&raw[..n], Root::new(&self.root), &[], &mut scratch[..]) else {
+        let Some(Authenticated {
+            token: v,
+            alg,
+            tag,
+            blocked,
+        }) = self.authenticate(&raw[..n], &mut scratch[..])
+        else {
             return "invalid";
         };
-        if !v.is_sealed()
-            || !(1..=6).contains(&v.block_count())
-            || (0..v.block_count()).any(|i| v.external_key(i).is_some())
-        {
-            return "invalid";
-        }
         let Some(id) = v.revocation_ids().last() else {
             return "invalid";
         };
-        e.prefix = id[..8].try_into().ok();
-        if e.op == "revoke" {
-            return self.remember(id, hw);
-        }
+        e.alg = alg;
+        e.prefix = id.get(..8).and_then(|b| b.try_into().ok());
         e.peak = RAW + SCRATCH;
-        if v.revocation_ids().any(|id| self.contains(id)) {
+        if blocked || e.op == "revoke" {
             e.us = hw.now().saturating_sub(start);
-            return "revoked";
+            return match (blocked, e.op) {
+                (true, "revoke") => "duplicate",
+                (true, _) => "revoked",
+                (false, _) => self.remember(tag, id, hw),
+            };
         }
         let station = [Str(self.name)];
         let operation = [Str(e.op)];
@@ -245,7 +284,7 @@ impl Station {
             out,
             r#"{{"status":"activity","station":"{}","entries":{},"fault":{},"window":{},"events":["#,
             self.name,
-            self.records[1],
+            self.records.count(),
             self.fault as u8,
             self.deadline.saturating_sub(now) / 1000
         )?;
@@ -257,12 +296,13 @@ impl Station {
             }
             write!(
                 out,
-                r#"{}{{"age":{},"via":"{}","op":"{}","status":"{}","ref":""#,
+                r#"{}{{"age":{},"via":"{}","op":"{}","status":"{}","alg":"{}","ref":""#,
                 comma,
                 now.saturating_sub(e.at) / 1000,
                 if e.usb { "USB" } else { "HTTP" },
                 e.op,
-                e.status
+                e.status,
+                e.alg
             )?;
             if let Some(prefix) = e.prefix {
                 for b in prefix {
@@ -342,11 +382,12 @@ impl Station {
         let result = write!(
             out,
             concat!(
-                r#"{{"station":"{}","status":"{}","temp":{},"last":{},"count":{},"window":{},"us":{},"peak":{},"#,
+                r#"{{"station":"{}","status":"{}","alg":"{}","temp":{},"last":{},"count":{},"window":{},"us":{},"peak":{},"#,
                 r#""failed":{},"stack":{},"heap":{},"entries":{},"stage":0,"resource":0,"fault":{}}}"#
             ),
             self.name,
             e.status,
+            e.alg,
             e.reading.unwrap_or(0),
             if show { self.last } else { 0 },
             if show { self.samples } else { 0 },
@@ -356,7 +397,7 @@ impl Station {
             e.failed as u8,
             e.stack,
             hw.heap(),
-            if usb { self.records[1] } else { 0 },
+            if usb { self.records.count() } else { 0 },
             self.fault as u8
         );
         if result.is_ok() { out.used } else { 0 }

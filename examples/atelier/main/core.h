@@ -8,15 +8,27 @@
 
 #define BS_PARSE_SCRATCH 32
 #define BS_RE_MAX_INSTS 64
+#define BISCUIT_BUNDLED_ECDSA
+#define BISCUIT_WITH_P256
 #define BISCUIT_IMPLEMENTATION
-#include "biscuit.h"
 #include "atelier_key.h"
+#include "biscuit.h"
 
-enum { TEXT = 2048, CAPACITY = 32768, MAX_IDS = 16, ID_LEN = 64, REPLY = 384 };
+#include "records.h"
+enum { TEXT = 2048, CAPACITY = 32768, REPLY = 384 };
+
 typedef struct {
-  uint8_t ids[MAX_IDS][ID_LEN];
-  size_t count;
-} records;
+  const char *name;
+  bs_alg alg;
+  uint32_t mask;
+  size_t offset, width;
+} suite;
+static const suite suites[] = {
+    {"ed25519", BS_ALG_ED25519, BS_ALLOW_ED25519, 0, 32},
+    {"p256", BS_ALG_SECP256R1, BS_ALLOW_P256, 32, 33},
+    {"p384", BS_ALG_SECP384R1, BS_ALLOW_P384, 65, 49},
+};
+_Static_assert(sizeof root_keys == 114, "unexpected key bundle");
 
 static records list;
 static uint64_t deadline;
@@ -43,6 +55,7 @@ typedef struct {
   unsigned stack;
   int reading;
   bool show, usb;
+  const char *alg;
   char op[7], status[10], ref[2 * PREFIX + 1];
 } event_row;
 
@@ -83,13 +96,13 @@ static size_t activity(char *buf, size_t cap) {
       if (len < 0 || (size_t)len >= sizeof temp)
         return 0;
     }
-    len = snprintf(buf + used, cap - used,
-                   "%s{\"age\":%" PRIu64
-                   ",\"via\":\"%s\",\"op\":\"%s\",\"status\":\"%s\","
-                   "\"ref\":\"%s\",\"temp\":%s,\"us\":%" PRIu64
-                   ",\"peak\":%zu,\"stack\":%u}",
-                   i ? "," : "", (now - e->at) / 1000, e->usb ? "USB" : "HTTP",
-                   e->op, e->status, e->ref, temp, e->us, e->peak, e->stack);
+    len = snprintf(
+        buf + used, cap - used,
+        "%s{\"age\":%" PRIu64 ",\"via\":\"%s\",\"op\":\"%s\",\"status\":\"%s\","
+        "\"alg\":\"%s\",\"ref\":\"%s\",\"temp\":%s,\"us\":%" PRIu64
+        ",\"peak\":%zu,\"stack\":%u}",
+        i ? "," : "", (now - e->at) / 1000, e->usb ? "USB" : "HTTP", e->op,
+        e->status, e->alg, e->ref, temp, e->us, e->peak, e->stack);
     if (len < 0 || (size_t)len >= cap - used)
       return 0;
     used += (size_t)len;
@@ -100,19 +113,11 @@ static size_t activity(char *buf, size_t cap) {
   return used + 2;
 }
 
-static const char *remember(const bs_request *r, size_t block, char *ref) {
-  bs_revocation_id id;
-  if (bs_verified_revocation_id(r, block, workspace, CAPACITY, &id) != BS_OK ||
-      id.length != ID_LEN)
-    return "invalid";
-  display_id(ref, id.bytes);
-  for (size_t i = 0; i < list.count; i++)
-    if (!memcmp(list.ids[i], id.bytes, ID_LEN))
-      return "duplicate";
+static const char *remember(const record_id *id) {
   if (list.count >= MAX_IDS)
     return "full";
   records next = list;
-  memcpy(next.ids[next.count++], id.bytes, ID_LEN);
+  next.ids[next.count++] = *id;
   if (!save_records(&next)) {
     storage_fault = true;
     return "storage";
@@ -135,6 +140,7 @@ typedef struct {
   uint64_t us;
   int reading;
   bool show;
+  const char *alg;
   char ref[2 * PREFIX + 1];
 } result;
 
@@ -166,31 +172,44 @@ static const char *act(const char *op, bs_span text, bool usb, result *out) {
   if (!text.n || text.n > TEXT ||
       bs_arena_init(&scratch, decoded, sizeof decoded) != BS_OK ||
       bs_base64url_decode(&scratch, text, &raw) != BS_OK || raw.n > 1536 ||
-      bs_arena_init(&scratch, workspace, CAPACITY) != BS_OK ||
-      bs_token_parse(&scratch, raw, &token) != BS_OK || !token.sealed ||
-      !token.block_count || token.block_count > 6)
+      bs_arena_init(&scratch, workspace, CAPACITY) != BS_OK || !raw.n)
     return "invalid";
-  /* Parsing establishes framing only. No parsed view survives scratch reuse. */
+  /* The pinned public low-level parser assumes an Ed25519 root. Use
+   * the header's bounded parser only for framing and routing. Each mask
+   * accepts just that suite throughout the chain. The public request API
+   * re-parses and verifies the same immutable bytes before any effect. */
+  const suite *selected = NULL;
+  for (size_t i = 0; i < sizeof suites / sizeof suites[0]; i++) {
+    bs_arena_reset(&scratch);
+    if (bs_parse_limited(&scratch, raw, &token, suites[i].mask, 0, 6,
+                         suites[i].alg) == BS_OK) {
+      selected = &suites[i];
+      break;
+    }
+  }
+  if (!selected || !token.sealed || token.has_root_key_id || !token.block_count)
+    return "invalid";
   bs_request req = bs_request_default();
-  req.root.key = bs_span_make(root_key, sizeof root_key);
+  req.root.alg = selected->alg;
+  req.root.key = bs_span_make(root_keys + selected->offset, selected->width);
   req.token = raw;
   req.max_blocks = 6;
   req.max_token_bytes = 1536;
   req.limits = bs_limits_tiny();
-  req.algorithms = BS_ALLOW_ED25519;
+  req.algorithms = selected->mask;
   req.external_algorithms = 0;
-  if (revoke)
-    return remember(&req, token.block_count - 1, out->ref);
   bs_span id = bs_token_revocation_id(&token, token.block_count - 1);
-  if (id.n != ID_LEN)
+  if (!id.p || !valid_record((uint8_t)selected->alg, id.n))
     return "invalid";
-  uint8_t prefix[PREFIX];
-  memcpy(prefix, id.p, sizeof prefix);
+  record_id last_id = {.alg = (uint8_t)selected->alg, .len = (uint8_t)id.n};
+  memcpy(last_id.bytes, id.p, id.n);
   bs_span denied[MAX_IDS];
-  for (size_t i = 0; i < list.count; i++)
-    denied[i] = bs_span_make(list.ids[i], ID_LEN);
+  for (size_t i = 0; i < list.count; i++) {
+    const record_id *entry = &list.ids[i];
+    if (entry->alg == last_id.alg)
+      denied[req.revoked_count++] = bs_span_make(entry->bytes, entry->len);
+  }
   req.revoked = denied;
-  req.revoked_count = list.count;
   const char *policy = !strcmp(op, "read")     ? "allow if right(\"read\");"
                        : !strcmp(op, "record") ? "allow if right(\"record\");"
                                                : "allow if right(\"open\");";
@@ -212,9 +231,12 @@ static const char *act(const char *op, bs_span text, bool usb, result *out) {
   out->us = end - start;
   bs_decision d = out->decision;
   if (d.status != BS_OK)
-    return "error";
+    return revoke ? "invalid" : "error";
   /* Only publish the copied prefix once this same input has verified. */
-  display_id(out->ref, prefix);
+  out->alg = selected->name;
+  display_id(out->ref, last_id.bytes);
+  if (revoke)
+    return d.kind == BS_DECISION_REVOKED ? "duplicate" : remember(&last_id);
   if (d.kind == BS_DECISION_REVOKED)
     return "revoked";
   if (d.kind != BS_DECISION_ALLOW || !d.has_policy || d.policy ||
@@ -240,7 +262,7 @@ static const char *act(const char *op, bs_span text, bool usb, result *out) {
 
 static size_t execute(const char *op, bs_span token_text, bool usb,
                       char reply[REPLY]) {
-  result r = {0};
+  result r = {.alg = ""};
   const char *status = act(op, token_text, usb, &r);
   if (strcmp(op, "info"))
     indicator(status, op);
@@ -250,6 +272,7 @@ static size_t execute(const char *op, bs_span token_text, bool usb,
     event_row *e = &history.rows[history.next];
     if (strlen(op) < sizeof e->op && strlen(status) < sizeof e->status) {
       *e = (event_row){.at = now,
+                       .alg = r.alg,
                        .us = r.us,
                        .peak = r.decision.arena_peak,
                        .stack = stack_free(),
@@ -266,11 +289,12 @@ static size_t execute(const char *op, bs_span token_text, bool usb,
   }
   int len = snprintf(
       reply, REPLY,
-      "{\"station\":\"%s\",\"status\":\"%s\",\"temp\":%d,\"last\":%d,"
+      "{\"station\":\"%s\",\"alg\":\"%s\",\"status\":\"%s\",\"temp\":%d,"
+      "\"last\":%d,"
       "\"count\":%" PRIu32 ",\"window\":%" PRIu64 ",\"us\":%" PRIu64 ","
       "\"peak\":%zu,\"failed\":%zu,\"stack\":%u,\"heap\":%u,\"entries\":%zu,"
       "\"stage\":%d,\"resource\":%d,\"fault\":%d}",
-      station, status, r.show ? r.reading : 0, r.show ? last : 0,
+      station, r.alg, status, r.show ? r.reading : 0, r.show ? last : 0,
       r.show ? samples : 0, now < deadline ? (deadline - now) / 1000 : 0, r.us,
       r.decision.arena_peak, r.decision.failed_count, stack_free(), heap_free(),
       usb ? list.count : 0, (int)r.info.stage, (int)r.info.pressure.resource,

@@ -33,15 +33,11 @@ static temperature_sensor_handle_t sensor;
 static nvs_handle_t store;
 extern const char page[] asm("_binary_mobile_html_start");
 
-static uint64_t clock_us(void) {
-  return (uint64_t)esp_timer_get_time();
-}
+static uint64_t clock_us(void) { return (uint64_t)esp_timer_get_time(); }
 static unsigned stack_free(void) {
   return (unsigned)uxTaskGetStackHighWaterMark(NULL);
 }
-static unsigned heap_free(void) {
-  return (unsigned)esp_get_free_heap_size();
-}
+static unsigned heap_free(void) { return (unsigned)esp_get_free_heap_size(); }
 static bool temperature(int *out) {
   float t = 0;
   if (temperature_sensor_get_celsius(sensor, &t) != ESP_OK ||
@@ -69,14 +65,10 @@ static void indicator(const char *status, const char *op) {
 #endif
 }
 
-/* The NVS blob contains one version byte, a count and exactly count IDs.
- * Failed writes latch the station closed until a successful USB clear or
- * reboot. */
 static bool save_records(const records *next) {
-  uint8_t bytes[2 + MAX_IDS * ID_LEN] = {1, (uint8_t)next->count};
-  size_t n = ID_LEN * next->count;
-  memcpy(bytes + 2, next->ids, n);
-  return nvs_set_blob(store, "records", bytes, n + 2) == ESP_OK &&
+  uint8_t bytes[BLOB];
+  const size_t n = encode_records(bytes, next);
+  return n && nvs_set_blob(store, "records", bytes, n) == ESP_OK &&
          nvs_commit(store) == ESP_OK;
 }
 
@@ -84,18 +76,12 @@ static void load_records(void) {
   ESP_ERROR_CHECK(nvs_flash_init_partition("atelier"));
   ESP_ERROR_CHECK(
       nvs_open_from_partition("atelier", "station", NVS_READWRITE, &store));
-  uint8_t bytes[2 + MAX_IDS * ID_LEN];
+  uint8_t bytes[BLOB];
   size_t n = sizeof bytes;
   esp_err_t err = nvs_get_blob(store, "records", bytes, &n);
   if (err == ESP_ERR_NVS_NOT_FOUND)
     return;
-  if (err != ESP_OK || n < 2 || bytes[0] != 1 || bytes[1] > MAX_IDS ||
-      n != 2U + (size_t)bytes[1] * ID_LEN) {
-    storage_fault = true;
-    return;
-  }
-  list.count = bytes[1];
-  memcpy(list.ids, bytes + 2, n - 2);
+  storage_fault = err != ESP_OK || !decode_records(&list, bytes, n);
 }
 
 static size_t submit(const char *op, bs_span token_text, bool usb,
@@ -171,7 +157,7 @@ static void start_ap(void) {
  * developer's laptop to the test network. Only a read is possible here. */
 static size_t loop_read(const char *text, char *reply) {
   const esp_http_client_config_t config = {.url = "http://127.0.0.1/read",
-                                           .timeout_ms = 2500,
+                                           .timeout_ms = 5000,
                                            .method = HTTP_METHOD_POST,
                                            .disable_auto_redirect = true};
   esp_http_client_handle_t c = esp_http_client_init(&config);

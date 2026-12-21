@@ -2,6 +2,9 @@
 const $ = (s) => document.querySelector(s);
 const all = (s) => [...document.querySelectorAll(s)];
 const text = (s, value) => ($(s).textContent = value);
+const algorithm = (id) =>
+  ({ ed25519: "Ed25519", p256: "ECDSA P-256", p384: "ECDSA P-384" })[id] || "";
+const suiteLabel = (id) => algorithm(id) ? " · " + algorithm(id) : "";
 const rules = {
   team: "Lecture et enregistrement",
   reader: "Lecture seule",
@@ -67,7 +70,8 @@ const create = (tag, value) => {
   return el;
 };
 const last = (n) => n.blocks.at(-1).id;
-const blocked = (n) => n.blocks.some((b) => revoked.has(b.id));
+const listed = (b) => revoked.has(b.id) || revoked.has(b.equivalent);
+const blocked = (n) => n.blocks.some(listed);
 const temp = (n) => (n / 10).toFixed(1).replace(".", ",") + " °C";
 function alertUser(message) {
   text("#alert", message);
@@ -118,6 +122,7 @@ function controls() {
     else b.removeAttribute("aria-current");
   }
   $("#tree").disabled = busy;
+  $("#algorithm").disabled = busy;
   $("#seal").disabled = busy || !current || current.sealed;
   for (const b of all("[data-rule]")) {
     const key = b.dataset.rule;
@@ -134,7 +139,7 @@ function controls() {
   for (const b of all("[data-op],#loop,#revoke,#compare"))
     b.disabled = busy || !current || !connected;
   $("#clear").disabled = busy || !connected;
-  $("#issue").disabled = busy || !$("fieldset :checked");
+  $("#issue").disabled = busy || !$("fieldset input:checked");
   $("#next").disabled = busy || !connected;
 }
 function setPhase(value) {
@@ -157,7 +162,7 @@ function drawTree() {
         "option",
         "\u00a0\u00a0".repeat(depth) +
           (depth ? "↳ " : "") +
-          node.name +
+          node.name + suiteLabel(node.algorithm) +
           (node.sealed ? " · scellé" : "") +
           (blocked(node) ? " · révoqué" : "") +
           " · " +
@@ -180,7 +185,7 @@ function select(node, move = true) {
   if (move) $("#chain").open = false;
   if ($("#status").textContent === "En attente")
     text("#detail", "Choisis une action pour tester les droits de ce jeton.");
-  text("#target", "Jeton actif · " + node.name);
+  text("#target", "Jeton actif · " + node.name + suiteLabel(node.algorithm));
   text(
     "#meta",
     node.blocks.length +
@@ -232,7 +237,7 @@ function select(node, move = true) {
         (i ? "Bloc " + i : "Autorité") +
           " · " +
           id.slice(0, 10) +
-          (revoked.has(id) ? " · révoqué" : ""),
+          (listed(node.blocks[i]) ? " · révoqué" : ""),
       ),
       create("pre", source.trim()),
     );
@@ -278,7 +283,7 @@ async function make(action, data, label, parent = null) {
   select(node);
   return node;
 }
-const issue = (rights) => make("issue", { rights }, "Autorité");
+const issue = (rights) => make("issue", { rights, algorithm: $("#algorithm").value }, "Autorité");
 const append = (parent, rule) =>
   make("append", { rule, token: parent.token }, rules[rule], parent);
 function save(sealed) {
@@ -303,7 +308,7 @@ function save(sealed) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 $("#issue").onclick = run(() =>
-  issue(all("fieldset :checked").map((c) => c.value)),
+  issue(all("fieldset input:checked").map((c) => c.value)),
 );
 $("fieldset").onchange = controls;
 for (const [rule, label] of Object.entries(rules)) {
@@ -418,14 +423,14 @@ async function board(op, node = current) {
   if (current) select(current, false);
   const title = op === "clear" ? "USB" : node.name;
   const result = names[status] || "Décision inconnue";
-  text("#op", title + " · " + ops[op]);
+  text("#op", title + " · " + ops[op] + suiteLabel(d.alg));
   text("#status", result);
   $("#result").className = ok ? "success" : "failure";
   let detail =
     {
       revoked: "Un bloc de la chaîne est révoqué.",
       stored: "La branche est bloquée, même après redémarrage.",
-      duplicate: "Ce bloc est déjà dans la liste.",
+      duplicate: "Cette branche est déjà bloquée.",
       cleared: "Les révocations sont effacées et la fenêtre est fermée.",
       deny: d.failed
         ? "Restriction du jeton non satisfaite."
@@ -451,7 +456,7 @@ $("#compare").onclick = run(async () => {
   try {
     const { results } = await request("compare", { token: current.share });
     text("#comparison", results.map((r) =>
-      r.station + " · " + (names[r.status] || "Erreur") + " · " +
+      r.station + suiteLabel(r.alg) + " · " + (names[r.status] || "Erreur") + " · " +
       (r.us / 1000).toFixed(1) + " ms · " + r.heap + " o de tas libre · " +
       r.stack + " o de pile libre min."
     ).join("   /   "));
@@ -607,7 +612,7 @@ function renderActivity() {
         " · " +
         ops[latest.op] +
         " · " +
-        names[latest.status] +
+        names[latest.status] + suiteLabel(latest.alg) +
         (latest.ref ? " · " + latest.ref.slice(0, 8) : "") +
         " ↘",
     );
@@ -626,7 +631,7 @@ function renderActivity() {
     );
   for (const e of visible) {
     const row = create("details", "");
-    const local = nodes.filter((n) => e.ref && last(n).startsWith(e.ref));
+    const local = nodes.filter((n) => e.ref && n.algorithm === e.alg && last(n).startsWith(e.ref));
     const unique = new Set(local.map(last)).size === 1;
     const label = unique
       ? local[0].name
@@ -648,7 +653,7 @@ function renderActivity() {
           (names[e.status] || "Erreur") +
           (e.temp === null ? "" : " · ≈ " + temp(e.temp)),
       ),
-      create("span", label + (e.ref ? " · " + e.ref.slice(0, 8) : "")),
+      create("span", label + suiteLabel(e.alg) + (e.ref ? " · " + e.ref.slice(0, 8) : "")),
     );
     row.className =
       e.status === "allow"

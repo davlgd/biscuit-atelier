@@ -33,9 +33,17 @@ impl Hardware for Script {
 }
 fn main() -> io::Result<()> {
     let name = std::env::args().nth(1).unwrap().as_bytes()[0];
-    let key = std::fs::read("build/atelier/public.bin")?
-        .try_into()
-        .unwrap();
+    let mut roots = Vec::new();
+    for (name, len) in [
+        ("public.bin", 32),
+        ("public-p256.bin", 33),
+        ("public-p384.bin", 49),
+    ] {
+        let key = std::fs::read(format!("build/atelier/{name}"))?;
+        assert_eq!(key.len(), len);
+        roots.extend(key);
+    }
+    let key = roots.try_into().unwrap();
     let mut hw = Script {
         persisted: vec![1, 0],
         ..Default::default()
@@ -45,6 +53,21 @@ fn main() -> io::Result<()> {
     for line in io::stdin().lock().lines() {
         let line = line?;
         match line.as_str() {
+            "DUMP" => {
+                for b in &hw.persisted {
+                    write!(stdout, "{b:02x}")?;
+                }
+                writeln!(stdout)?;
+                stdout.flush()?;
+            }
+            s if s.starts_with("LOAD ") => {
+                let hex = &s[5..];
+                assert!(hex.is_ascii() && hex.len().is_multiple_of(2));
+                hw.persisted = (0..hex.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                    .collect();
+            }
             "REBOOT" => {
                 hw = Script {
                     persisted: hw.persisted,

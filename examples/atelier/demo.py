@@ -106,7 +106,7 @@ def compare(first, second, token):
     rows = []
     for link in (first, second):
         result = call(link, "read", token)
-        rows.append({k: result[k] for k in ("station", "status", "us", "stack", "heap")})
+        rows.append({k: result[k] for k in ("station", "alg", "status", "us", "stack", "heap")})
     if {r["station"] for r in rows} != {"A", "B"}:
         raise OSError("unexpected pair")
     return {"results": rows}

@@ -7,8 +7,8 @@ Run a delegation workshop with a shared French dashboard and an official Biscuit
 Place the three checkouts side by side. The Cargo lockfile does not pin the sibling directory. Use Rust 1.100.1, Python 3.12 and Clang with ASan and UBSan.
 
 ```sh
-git clone -b v0.12.0 https://github.com/davlgd/biscuit-c.git
-git clone -b v0.3.0 https://github.com/davlgd/biscuit-embedded.git
+git clone -b v0.13.0 https://github.com/davlgd/biscuit-c.git
+git clone -b v0.4.0 https://github.com/davlgd/biscuit-embedded.git
 git clone https://github.com/davlgd/biscuit-atelier.git
 cd biscuit-atelier
 python3 -m venv build/atelier-venv

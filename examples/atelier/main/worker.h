@@ -45,7 +45,7 @@ static void start_station(void) {
   completed = xSemaphoreCreateBinary();
   ESP_ERROR_CHECK(pending && completed ? ESP_OK : ESP_ERR_NO_MEM);
   BaseType_t created =
-      xTaskCreate(station_worker, "station", 40960, NULL, 5, NULL);
+      xTaskCreate(station_worker, "station", 56 * 1024, NULL, 5, NULL);
   ESP_ERROR_CHECK(created == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
   wait_for_signal(completed);
 }

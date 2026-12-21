@@ -217,9 +217,12 @@
                   " °C · " +
                   d.count +
                   " mesure(s) en mémoire";
+          const algorithm = {
+            ed25519: "Ed25519", p256: "ECDSA P-256", p384: "ECDSA P-384",
+          }[d.alg];
           show(
             ok ? "Autorisé" : "Refusé",
-            text + " · Station " + d.station,
+            text + " · Station " + d.station + (algorithm ? " · " + algorithm : ""),
             ok,
           );
         } catch {

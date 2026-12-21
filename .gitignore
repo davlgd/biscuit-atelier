@@ -4,6 +4,8 @@ __pycache__/
 *.pyc
 .DS_Store
 /issuer.key
+/issuer-p256.key
+/issuer-p384.key
 /network.json
 /examples/atelier/sdkconfig
 /examples/atelier/sdkconfig.old

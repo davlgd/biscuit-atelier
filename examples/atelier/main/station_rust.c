@@ -33,8 +33,8 @@
 #include "pixel.h"
 #endif
 
-enum { TEXT = 2048, REPLY = 384, ACTIVITY_BYTES = 4096, BLOB = 1026 };
-extern bool atelier_init(uint8_t, const uint8_t (*)[32], const uint8_t *, size_t);
+enum { TEXT = 2048, REPLY = 384, ACTIVITY_BYTES = 4096, BLOB = 1698 };
+extern bool atelier_init(uint8_t, const uint8_t (*)[114], const uint8_t *, size_t);
 extern size_t atelier_run(const uint8_t *, size_t, const uint8_t *, size_t,
                           bool, uint8_t *, size_t);
 
@@ -95,7 +95,7 @@ static void load_records(void) {
   } else if (err != ESP_OK || n > sizeof bytes) {
     n = 0; /* Rust latches a storage fault. */
   }
-  ESP_ERROR_CHECK(atelier_init(STATION_NAME[0], &root_key, bytes, n)
+  ESP_ERROR_CHECK(atelier_init(STATION_NAME[0], &root_keys, bytes, n)
                       ? ESP_OK : ESP_ERR_INVALID_STATE);
 }
 
@@ -197,7 +197,7 @@ static void start_ap(void) {
  * developer's laptop to the test network. Only a read is possible here. */
 static size_t loop_read(const char *text, char *reply) {
   const esp_http_client_config_t config = {.url = "http://127.0.0.1/read",
-                                           .timeout_ms = 2500,
+                                           .timeout_ms = 5000,
                                            .method = HTTP_METHOD_POST,
                                            .disable_auto_redirect = true};
   esp_http_client_handle_t c = esp_http_client_init(&config);

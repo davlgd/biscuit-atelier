@@ -48,12 +48,12 @@ impl Hardware for Device {
 static mut STATE: Option<Station> = None;
 
 /// # Safety
-/// Called once before any requests. Key points to 32 bytes and blob to len
+/// Called once before any requests. Key points to 114 bytes and blob to len
 /// initialized bytes, including a non-null pointer for a failed read.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn atelier_init(
     name: u8,
-    key: *const [u8; 32],
+    key: *const [u8; atelier_station::KEY_BYTES],
     blob: *const u8,
     len: usize,
 ) -> bool {

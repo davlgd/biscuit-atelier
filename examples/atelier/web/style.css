@@ -412,7 +412,12 @@ dialog::backdrop {
 .steps [aria-current] span {
   background: var(--orange);
 }
-#issue-panel label {
+#issue-panel > label {
+  margin-top: 12px;
+  font-weight: 650;
+  font-size: 15px;
+}
+#issue-panel fieldset label {
   display: flex;
   background: #f6f7f3;
   border-radius: 10px;
@@ -436,7 +441,7 @@ dialog::backdrop {
   font-size: 14px;
   font-weight: bold;
 }
-#tree {
+select {
   appearance: none;
   width: 100%;
   margin: 4px 0 2px;
@@ -451,7 +456,7 @@ dialog::backdrop {
   font: inherit;
 }
 @media (forced-colors: active) {
-  #tree {
+  select {
     appearance: auto;
     background-image: none;
     padding-right: 12px;

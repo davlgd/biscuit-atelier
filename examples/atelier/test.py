@@ -26,7 +26,8 @@ class Workshop(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.public = Path(tmp.name)
-        shutil.copyfile(OUT / "public.bin", self.public / "public.bin")
+        for key in ("public.bin", "public-p256.bin", "public-p384.bin"):
+            shutil.copyfile(OUT / key, self.public / key)
         self.root = issue({"action": "issue", "rights": ["read", "record", "open"]})
 
     def stop(self, p):
@@ -57,6 +58,89 @@ class Workshop(unittest.TestCase):
         )
         self.assertEqual(child["blocks"][:-1], parent["blocks"])
         return child
+
+    def grant(self, alg):
+        return issue({"action": "issue", "algorithm": alg,
+                      "rights": ["read", "record", "open"]})
+
+    def test_selection(self):
+        self.assertEqual(self.root["algorithm"], "ed25519")
+        for alg in ("", "unknown", None, 1):
+            with self.assertRaises(ValueError):
+                self.grant(alg)
+        with self.assertRaises(ValueError):
+            issue({"action": "append", "algorithm": "p384", "rule": "reader",
+                   "token": self.root["token"]}, self.public)
+
+    def test_signatures(self):
+        import base64
+
+        settings = self.public / "network.json"
+        settings.write_text(json.dumps({"ssid": "Demo", "password": "fixture"}))
+        for alg in ("ed25519", "p256", "p384"):
+            with self.subTest(alg=alg):
+                root = self.grant(alg)
+                self.expect("open", root, "allow")
+                self.expect("record", root, "allow")
+                token = root
+                for rule in ("team", "reader", "saved", "window", "A"):
+                    token = self.child(token, rule)
+                    self.assertEqual(token["algorithm"], alg)
+                self.assertLessEqual(len(token["share"]), 2048)
+                copy = issue({"action": "inspect", "token": token["share"]}, self.public)
+                self.assertEqual(copy["algorithm"], alg)
+                self.assertTrue(copy["sealed"])
+                self.assertTrue(transfer(copy["share"], settings)["url"])
+                self.assertEqual(self.expect("read", copy, "allow")["alg"], alg)
+                self.assertEqual(self.expect("record", copy, "deny")["alg"], alg)
+                event = self.activity()[0]
+                self.assertEqual(event["alg"], alg)
+                identifier = copy["blocks"][-1]["id"]
+                self.assertEqual(event["ref"], identifier[:16] if alg == "ed25519" else identifier[-16:])
+                self.assertEqual(self.expect("read", token["token"], "invalid")["alg"], "")
+                self.expect("+revoke", root, "stored")
+                self.send("REBOOT")
+                self.expect("read", token, "revoked")
+                self.expect("+revoke", token, "duplicate")
+                # Even under a revoked parent, only authenticate complete proofs.
+                data = bytearray(base64.urlsafe_b64decode(token["share"] + "=="))
+                data[-1] ^= 1
+                bad = base64.urlsafe_b64encode(data).decode()
+                self.assertEqual(self.expect("+revoke", bad, "invalid")["alg"], "")
+                self.assertEqual(self.activity()[0]["ref"], "")
+
+    def dump(self, board):
+        self.send("DUMP", board)
+        return bytes.fromhex(self.boards[board].stdout.readline())
+
+    def load(self, blob, board):
+        self.send("LOAD " + blob.hex(), board)
+        self.send("REBOOT", board)
+
+    def test_migration(self):
+        old = bytes([1, 1]) + bytes.fromhex(self.root["blocks"][0]["id"])
+        self.load(old, "A")
+        self.expect("read", self.root, "revoked")
+        self.assertEqual(self.dump("A"), old)
+        small, big = self.grant("p256"), self.grant("p384")
+        self.expect("+revoke", small, "stored")
+        self.assertEqual(self.dump("A")[:4], bytes([2, 2, 0, 64]))
+        self.load(self.dump("A"), "B")
+        self.expect("read", small, "revoked", "B")
+        self.expect("+revoke", big, "stored", "B")
+        self.load(self.dump("B"), "A")
+        for token in (self.root, small, big):
+            self.expect("read", self.child(token, "reader"), "revoked")
+        for tag, token in enumerate((small, big), 1):
+            alt = bytes.fromhex(token["blocks"][0]["equivalent"])
+            self.load(bytes([2, 1, tag, len(alt)]) + alt, "A")
+            self.expect("read", token, "revoked")
+            self.expect("read", self.root, "allow")
+        for blob in (old[:-1], old + bytes(1), bytes([2, 17]), bytes([2, 1, 1]),
+                     bytes([2, 1, 3, 64]) + bytes(64), bytes([2, 0, 0]),
+                     bytes([2, 1, 2, 105]) + bytes(105), bytes([2, 1, 2, 8])):
+            self.load(blob, "A")
+            self.expect("read", self.root, "storage")
 
     def test_two_engines(self):
         reader = self.child(self.root, "reader")

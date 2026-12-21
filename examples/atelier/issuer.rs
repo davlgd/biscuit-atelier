@@ -11,36 +11,94 @@ use std::path::Path;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn signing_key() -> Result<PrivateKey> {
-    Ok(PrivateKey::from_bytes(
-        &fs::read("issuer.key")?,
-        Algorithm::Ed25519,
-    )?)
+#[derive(Clone, Copy)]
+struct Suite {
+    name: &'static str,
+    alg: Algorithm,
+    private: &'static str,
+    public: &'static str,
+    width: usize,
+}
+
+const SUITES: [Suite; 3] = [
+    Suite {
+        name: "ed25519",
+        alg: Algorithm::Ed25519,
+        private: "issuer.key",
+        public: "public.bin",
+        width: 32,
+    },
+    Suite {
+        name: "p256",
+        alg: Algorithm::Secp256r1,
+        private: "issuer-p256.key",
+        public: "public-p256.bin",
+        width: 33,
+    },
+    Suite {
+        name: "p384",
+        alg: Algorithm::Secp384r1,
+        private: "issuer-p384.key",
+        public: "public-p384.bin",
+        width: 49,
+    },
+];
+
+impl Suite {
+    fn signing_key(self) -> Result<PrivateKey> {
+        Ok(PrivateKey::from_bytes(&fs::read(self.private)?, self.alg)?)
+    }
+    fn root(self) -> Result<PublicKey> {
+        Ok(PublicKey::from_bytes(&fs::read(self.public)?, self.alg)?)
+    }
+    fn fresh(self) -> PrivateKey {
+        PrivateKey::new_with_algorithm(self.alg)
+    }
+    fn verify(self, text: &str) -> Result<Biscuit> {
+        let mut limits = biscuit_auth::DeserializationLimits::allow_everything();
+        limits.max_token_size = 1536;
+        limits.max_blocks = 6;
+        limits.allowed_internal_signing_algorithms = Some(std::iter::once(self.alg).collect());
+        limits.allow_attenuations_with_external_signatures = false;
+        let token = Biscuit::from_base64_with_limits(text, self.root()?, &limits)?;
+        if token.root_key_id().is_some() {
+            return Err("unexpected root id".into());
+        }
+        Ok(token)
+    }
 }
 
 fn init() -> Result<()> {
-    if !Path::new("issuer.key").exists() {
-        let key = PrivateKey::new();
-        fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open("issuer.key")?
-            .write_all(&key.to_bytes())?;
+    let mut roots = Vec::new();
+    for suite in SUITES {
+        if !Path::new(suite.private).try_exists()? {
+            if Path::new(suite.public).try_exists()? {
+                return Err("missing issuer key".into());
+            }
+            fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(suite.private)?
+                .write_all(&suite.fresh().to_bytes())?;
+        }
+        let public = suite.signing_key()?.public().to_bytes();
+        if public.len() != suite.width
+            || (Path::new(suite.public).try_exists()? && fs::read(suite.public)? != public)
+        {
+            return Err("public key mismatch".into());
+        }
+        fs::write(suite.public, &public)?;
+        roots.extend_from_slice(&public);
     }
-    let public = signing_key()?.public().to_bytes();
-    if Path::new("public.bin").exists() && fs::read("public.bin")? != public {
-        return Err("public key mismatch".into());
-    }
-    fs::write("public.bin", &public)?;
-    let bytes = public
+    let bytes = roots
         .iter()
         .map(u8::to_string)
         .collect::<Vec<_>>()
         .join(",");
     fs::write(
         "atelier_key.h",
-        format!("static const uint8_t root_key[32] = {{{bytes}}};\n"),
+        format!("static const uint8_t root_keys[114] = {{{bytes}}};\n"),
     )?;
     Ok(())
 }
@@ -135,9 +193,18 @@ fn allows(name: &str, op: &str) -> bool {
 }
 
 fn process(req: Value) -> Result<Value> {
-    let public = PublicKey::from_bytes(&fs::read("public.bin")?, Algorithm::Ed25519)?;
+    let suite;
     let action = req["action"].as_str().ok_or("missing action")?;
     let token = if action == "issue" {
+        let selected = match req.get("algorithm") {
+            None => "ed25519",
+            Some(v) => v.as_str().ok_or("invalid algorithm")?,
+        };
+        suite = SUITES
+            .iter()
+            .copied()
+            .find(|s| s.name == selected)
+            .ok_or("unsupported algorithm")?;
         let mut source = String::new();
         for code in req["rights"].as_array().ok_or("missing rights")? {
             let rule = match code.as_str() {
@@ -153,13 +220,25 @@ fn process(req: Value) -> Result<Value> {
         if source.is_empty() {
             return Err("select at least one right".into());
         }
-        Biscuit::builder().code(source)?.build(&signing_key()?)?
+        Biscuit::builder().code(source)?.build_with_key_pair(
+            &suite.signing_key()?,
+            Default::default(),
+            &suite.fresh(),
+        )?
     } else {
         let text = req["token"].as_str().ok_or("missing token")?;
         if text.len() > 2048 {
             return Err("oversize".into());
         }
-        let parent = Biscuit::from_base64(text, public.clone())?;
+        if req.get("algorithm").is_some() {
+            return Err("algorithm applies only to issuance".into());
+        }
+        let (found, parent) = SUITES
+            .iter()
+            .copied()
+            .find_map(|s| s.verify(text).ok().map(|t| (s, t)))
+            .ok_or("unknown token")?;
+        suite = found;
         match action {
             "inspect" => parent,
             "seal" => parent.seal()?,
@@ -176,24 +255,27 @@ fn process(req: Value) -> Result<Value> {
                 if profile.reason(name).is_some() {
                     return Err("not a useful restriction".into());
                 }
-                parent.append(BlockBuilder::new().code(*rule)?)?
+                parent.append_with_key(&suite.fresh(), BlockBuilder::new().code(*rule)?)?
             }
             _ => return Err("invalid request".into()),
         }
     };
     let bytes = token.to_vec()?;
-    let wire = SerializedBiscuit::<PrivateKey>::from_slice(&bytes, public)?;
+    let wire = SerializedBiscuit::<PrivateKey>::from_slice(&bytes, suite.root()?)?;
     let sealed = wire.proof.is_sealed();
     let share = if sealed { token.clone() } else { token.seal()? };
     if token.block_count() > 6 || share.to_vec()?.len() > 1536 {
         return Err("station limit".into());
     }
     let mut blocks = Vec::new();
-    for (i, id) in token.revocation_identifiers().iter().enumerate() {
-        blocks.push(json!({"source":token.print_block_source(i)?,"id":hex::encode(id)}));
+    // Biscuit 7 appends equivalent DER identifiers after all block signatures.
+    let ids = token.revocation_identifiers();
+    for (i, id) in ids.iter().take(token.block_count()).enumerate() {
+        let equivalent = ids.get(token.block_count() + i).map(hex::encode);
+        blocks.push(json!({"source":token.print_block_source(i)?, "id":hex::encode(id), "equivalent":equivalent}));
     }
     Ok(
-        json!({"sealed":sealed,"token":token.to_base64()?,"share":share.to_base64()?,
+        json!({"algorithm":suite.name,"sealed":sealed,"token":token.to_base64()?,"share":share.to_base64()?,
               "blocks":blocks,"bytes":bytes.len(),"profile":Profile::read(&token)?.describe()}),
     )
 }

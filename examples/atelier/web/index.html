@@ -115,6 +115,16 @@
                 Le Mac signe un nouveau Biscuit avec les droits de ton choix.
                 Chaque émission crée une nouvelle branche.
               </p>
+              <label for="algorithm">Algorithme de signature</label>
+              <select id="algorithm" aria-describedby="algorithm-help">
+                <option value="ed25519">Ed25519 (par défaut)</option>
+                <option value="p256">ECDSA P-256</option>
+                <option value="p384">ECDSA P-384</option>
+              </select>
+              <p class="hint" id="algorithm-help">
+                Ce choix vaut pour les prochaines émissions, y compris le parcours guidé.
+                Chaque copie conserve la signature de son parent et utilise le même algorithme pour les nouveaux blocs.
+              </p>
               <fieldset>
                 <legend>Droits de départ</legend>
                 <label

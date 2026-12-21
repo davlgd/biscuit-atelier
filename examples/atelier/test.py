@@ -78,6 +78,10 @@ class Workshop(unittest.TestCase):
             return json.loads(self.boards[board].stdout.readline())
 
         token = self.child(self.root, "A")["share"]
+        with patch("demo.call") as invoke:
+            with self.assertRaises(ValueError):
+                compare("A", "B", self.root["token"])
+            invoke.assert_not_called()
         with patch("demo.call", read):
             pair = compare("A", "B", token)
             self.assertEqual([r["status"] for r in pair["results"]], ["allow", "deny"])

@@ -101,7 +101,8 @@ def identity(link):
 def compare(first, second, token):
     if second is None:
         raise ValueError("two stations required")
-    check_text(token)
+    if not issue({"action": "inspect", "token": token})["sealed"]:
+        raise ValueError("seal the copy first")
     rows = []
     for link in (first, second):
         result = call(link, "read", token)

@@ -1,0 +1,45 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: biscuit-atelier
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: biscuit-c
+          repository: davlgd/biscuit-c
+          ref: v0.11.0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: biscuit-embedded
+          repository: davlgd/biscuit-embedded
+          ref: v0.2.0
+          persist-credentials: false
+      - working-directory: biscuit-atelier
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rust-src,clippy,rustfmt
+          rustup override set 1.100.1
+          python3 -m venv build/atelier-venv
+          export PATH="$PWD/build/atelier-venv/bin:$PATH"
+          python -m pip install segno==1.6.6 pyserial==3.5
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo test --release --locked
+          node --check examples/atelier/web/app.js
+          sh examples/atelier/issuer.sh
+          sh examples/atelier/test.sh
+          cd firmware
+          cargo fmt --check
+          RUSTC_BOOTSTRAP=1 cargo clippy --locked --release -Zbuild-std=core --target riscv32imac-unknown-none-elf -- -D warnings

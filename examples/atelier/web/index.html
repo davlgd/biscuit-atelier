@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Atelier Biscuit · ESP32-C5</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap row">
+        <div class="brand">
+          <svg viewBox="0 0 40 40" width="36" height="36" aria-hidden="true">
+            <path
+              fill="#f3a561"
+              d="M24 2A18.2 18.2 0 1 0 38 22Q29 24 28 16Q17 14 24 2"
+            />
+            <path
+              stroke="#173d35"
+              stroke-width="4"
+              stroke-linecap="round"
+              d="M10 15h.1M16 24h.1M25 28h.1M15 10h.1"
+            /></svg
+          >Biscuit <span>/</span> Atelier
+        </div>
+        <button id="info" title="Actualiser la connexion">
+          Connexion USB…
+        </button>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="row heading">
+        <div>
+          <h1>À qui prêtes-tu la station ?</h1>
+          <p>Crée un droit, délègue-le et laisse l’ESP32-C5 décider.</p>
+        </div>
+        <button class="primary" id="tour">Créer un parcours guidé →</button>
+      </div>
+      <div class="grid">
+        <aside class="station-panel">
+          <section class="device card">
+            <div class="row">
+              <h2 id="station">ESP32-C5</h2>
+              <span id="window">—</span>
+            </div>
+            <div id="result" aria-live="polite">
+              <small id="op">Dernière réponse USB</small>
+              <h2 id="status">En attente</h2>
+              <p id="detail">
+                Émets ou importe un jeton pour tester ses droits.
+              </p>
+            </div>
+            <p id="target">Aucun jeton sélectionné</p>
+            <div class="actions">
+              <button data-op="read">Lire la température</button>
+              <button data-op="record">Enregistrer</button>
+              <button data-op="open">Ouvrir 30 s</button>
+            </div>
+            <section id="pair" hidden>
+              <button id="compare" class="full">Comparer les deux stations</button>
+              <p class="hint" id="comparison" aria-live="polite"></p>
+            </section>
+            <p class="sensor">
+              Température interne de l’ESP32-C5. Elle varie avec l’activité de
+              la puce et peut dépasser celle de la pièce.
+            </p>
+            <a id="latest" href="#journal" hidden></a>
+          </section>
+          <section class="card admin">
+            <div class="row">
+              <h2>Administration</h2>
+              <small>USB</small>
+            </div>
+            <p id="entries"></p>
+            <button id="revoke" class="danger full">
+              Révoquer cette branche
+            </button>
+            <details>
+              <summary>Maintenance</summary>
+              <button id="loop">Lire par HTTP interne</button>
+              <button id="clear" class="danger">Effacer les révocations</button>
+            </details>
+          </section>
+        </aside>
+        <div class="workflow">
+          <section id="guide" hidden>
+            <div class="row">
+              <strong id="step"></strong><button id="leave">Quitter</button>
+            </div>
+            <p id="instruction"></p>
+            <button id="next"></button
+            ><button id="reader" hidden>Créer un QR de lecture seule</button>
+          </section>
+          <p id="alert" role="alert" hidden></p>
+          <section class="card editor">
+            <nav class="steps" aria-label="Étapes de création">
+              <button data-step="issue"><span>1</span>Émettre</button>
+              <button data-step="restrict"><span>2</span>Restreindre</button>
+              <button data-step="share"><span>3</span>Partager</button>
+            </nav>
+            <div id="choice" hidden>
+              <label for="tree">Jeton actif</label>
+              <select id="tree"></select>
+              <p id="rights"></p>
+              <p id="conditions"></p>
+              <details id="chain">
+                <summary id="meta"></summary>
+                <div id="blocks"></div>
+              </details>
+            </div>
+            <section id="issue-panel">
+              <h2>Créer un jeton indépendant</h2>
+              <p>
+                Le Mac signe un nouveau Biscuit avec les droits de ton choix.
+                Chaque émission crée une nouvelle branche.
+              </p>
+              <fieldset>
+                <legend>Droits de départ</legend>
+                <label
+                  ><input type="checkbox" value="read" checked />Lire la
+                  température</label
+                >
+                <label
+                  ><input type="checkbox" value="record" checked />Enregistrer
+                  une mesure</label
+                >
+                <label
+                  ><input type="checkbox" value="open" checked />Ouvrir la
+                  fenêtre pendant 30 s</label
+                >
+                <button id="issue" class="dark">Émettre un Biscuit →</button>
+              </fieldset>
+              <div class="row">
+                <span>Tu as déjà un Biscuit ?</span>
+                <button id="import">Importer un fichier</button
+                ><input type="file" id="input" hidden />
+              </div>
+            </section>
+            <section id="restrict-panel" hidden>
+              <h2>Déléguer avec moins de droits</h2>
+              <p id="limit"></p>
+              <div id="rules"></div>
+              <div class="row">
+                <button id="parent">← Revenir au parent</button>
+                <button id="proceed" class="dark">Passer au partage →</button>
+              </div>
+            </section>
+            <section id="share-panel" hidden>
+              <h2>Transmettre les droits du jeton actif</h2>
+              <p>
+                Le téléphone reçoit une copie scellée. Son détenteur peut
+                l’utiliser mais ne peut plus ajouter de bloc à cette copie.
+              </p>
+              <button class="primary full" id="qr">
+                Partager sur téléphone ↗
+              </button>
+              <div class="row share">
+                <button id="seal">Sceller une copie</button
+                ><button id="save">Exporter</button>
+              </div>
+              <p class="hint">
+                Sceller conserve les identifiants de révocation. Garde les
+                fichiers ouverts privés, car ils permettent de déléguer.
+              </p>
+            </section>
+            <p class="hint" id="lifetime">
+              Les jetons restent dans cet onglet jusqu’au rechargement. Exporte
+              ceux que tu veux garder.
+            </p>
+          </section>
+          <section class="card log" id="journal">
+            <div class="row">
+              <h2>Journal de la station</h2>
+              <label
+                ><input type="checkbox" id="remote" />HTTP uniquement</label
+              >
+            </div>
+            <p id="sync" class="hint" role="status">Lecture de la carte…</p>
+            <div id="history"></div>
+            <details>
+              <summary>Comment lire le journal ?</summary>
+              <p class="hint">
+                La carte garde en mémoire ses 20 dernières décisions jusqu’au
+                redémarrage. HTTP regroupe les téléphones et le test interne.
+                L’heure est estimée depuis le Mac. La référence identifie un
+                bloc, plusieurs copies peuvent la partager. Clique sur une ligne
+                pour les mesures d’autorisation.
+              </p>
+            </details>
+          </section>
+        </div>
+      </div>
+      <footer>
+        Biscuit 7 &nbsp; / &nbsp; Émission Rust · Décision embarquée C ou Rust ·
+        Démonstration locale
+      </footer>
+    </main>
+    <dialog id="phone">
+      <div class="row">
+        <h2>Présenter un Biscuit</h2>
+        <button id="close">Fermer</button>
+      </div>
+      <p>
+        Garde ces codes privés. Le réseau fonctionne sans Internet. Le téléphone
+        présente un jeton au porteur en HTTP local.
+      </p>
+      <strong id="sharing"></strong>
+      <pre id="scope"></pre>
+      <div class="codes">
+        <div>
+          <h3>1 · Rejoindre la station</h3>
+          <img id="wifi" alt="Code Wi-Fi" />
+          <p id="ssid"></p>
+          <details>
+            <summary>Mot de passe</summary>
+            <code id="password"></code>
+          </details>
+        </div>
+        <div>
+          <h3>2 · Ouvrir le jeton</h3>
+          <img id="url" alt="Code du jeton scellé" />
+          <p>
+            Ou ouvre <code>http://192.168.4.1/</code> sur le téléphone et
+            importe le fichier scellé.
+          </p>
+          <button id="sealed">Fichier scellé</button>
+        </div>
+      </div>
+    </dialog>
+  </body>
+</html>

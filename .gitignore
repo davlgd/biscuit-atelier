@@ -1,0 +1,10 @@
+/build/
+target/
+__pycache__/
+*.pyc
+.DS_Store
+/issuer.key
+/network.json
+/examples/atelier/sdkconfig
+/examples/atelier/sdkconfig.old
+/examples/atelier/managed_components/

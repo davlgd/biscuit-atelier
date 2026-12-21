@@ -7,8 +7,8 @@ Run a delegation workshop with a shared French dashboard and an official Biscuit
 Place the three checkouts side by side. The Cargo lockfile does not pin the sibling directory. Use Rust 1.100.1, Python 3.12 and Clang with ASan and UBSan.
 
 ```sh
-git clone -b v0.11.0 https://github.com/davlgd/biscuit-c.git
-git clone -b v0.2.0 https://github.com/davlgd/biscuit-embedded.git
+git clone -b v0.12.0 https://github.com/davlgd/biscuit-c.git
+git clone -b v0.3.0 https://github.com/davlgd/biscuit-embedded.git
 git clone https://github.com/davlgd/biscuit-atelier.git
 cd biscuit-atelier
 python3 -m venv build/atelier-venv
@@ -20,6 +20,22 @@ PATH="$PWD/build/atelier-venv/bin:$PATH" sh examples/atelier/test.sh
 ```
 
 The tests use two independent station processes. Each of the four C/Rust pairings runs the same nine scenarios. A single sealed copy can be read by both. A restriction to A denies B. Revoking on A leaves the copy usable on B. Tests use synthetic peripherals and clocks.
+
+## Try a third-party attestation
+
+After the issuer build, run this stand-alone exercise on the host.
+
+```sh
+./build/atelier/biscuit-auth-7.0.0/target/debug/issuer attestation
+```
+
+The issuer grants recording on condition that a designated laboratory certifies
+calibration of station A. The laboratory receives a third-party request and signs
+a block. Only its assertion for A satisfies the check. The program also
+verifies the refusals for a missing assertion, a different laboratory and a
+certificate for B. It uses fresh keys and the official Biscuit 7 verifier for
+each run. It never uses the station issuer key or sends grants to a board.
+The station policies continue to reject external signatures.
 
 ## Run on hardware
 

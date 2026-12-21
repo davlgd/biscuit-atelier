@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "atelier-station"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "biscuit-embedded",
@@ -19,7 +19,7 @@ checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "biscuit-embedded"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ed25519-dalek",
 ]

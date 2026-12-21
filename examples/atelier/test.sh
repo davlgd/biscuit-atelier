@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 umask 077
+./build/atelier/biscuit-auth-7.0.0/target/debug/issuer attestation
 cargo build --locked --release --bin host
 for board in A B; do
     "${CC:-clang}" -std=c17 -I../biscuit-c -Ibuild/atelier -DSTATION_NAME="\"$board\"" \

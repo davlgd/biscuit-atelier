@@ -198,7 +198,79 @@ fn process(req: Value) -> Result<Value> {
     )
 }
 
+// A separate host exercise. Its keys and credentials never reach the stations.
+fn attestation() -> Result<()> {
+    use biscuit_auth::{
+        error::{FailedCheck, Logic, MatchedPolicy, Token},
+        AuthorizerBuilder, AuthorizerLimits, ThirdPartyRequest,
+    };
+
+    let root = PrivateKey::new();
+    let lab = PrivateKey::new();
+    let other = PrivateKey::new();
+    let key = hex::encode(lab.public().to_bytes());
+    let parent = Biscuit::builder()
+        .code(format!(
+            r#"right("record"); check if calibrated("A") trusting ed25519/{key};"#
+        ))?
+        .build(&root)?;
+
+    let signed = |signer: &PrivateKey, fact: &str| -> Result<Biscuit> {
+        let request = parent.third_party_request()?.serialize()?;
+        let block = ThirdPartyRequest::deserialize(&request)?
+            .create_block(signer, BlockBuilder::new().fact(fact)?)?;
+        Ok(parent.append_third_party(signer.public(), block)?)
+    };
+
+    let calibration = r#"calibrated("A")"#;
+    let cases = [
+        ("Sans attestation", parent.clone(), false),
+        ("Autre laboratoire", signed(&other, calibration)?, false),
+        (
+            "Laboratoire reconnu, station B",
+            signed(&lab, r#"calibrated("B")"#)?,
+            false,
+        ),
+        (
+            "Laboratoire reconnu, station A",
+            signed(&lab, calibration)?,
+            true,
+        ),
+    ];
+    for (label, grant, expected) in cases {
+        let token = Biscuit::from(&grant.seal()?.to_vec()?, root.public())?;
+        let mut auth = AuthorizerBuilder::new()
+            .set_limits(AuthorizerLimits {
+                max_time: std::time::Duration::from_secs(2),
+                ..Default::default()
+            })
+            .code(r#"allow if right("record");"#)?
+            .build(&token)?;
+        let allowed = match auth.authorize() {
+            Ok(0) => true,
+            Err(Token::FailedLogic(Logic::Unauthorized {
+                policy: MatchedPolicy::Allow(0),
+                checks,
+            })) if matches!(checks.as_slice(), [FailedCheck::Block(b)]
+                      if b.block_id == 0 && b.check_id == 0) =>
+            {
+                false
+            }
+            _ => return Err("unexpected authorization result".into()),
+        };
+        if allowed != expected {
+            return Err("unexpected calibration decision".into());
+        }
+        let verdict = if allowed { "autorisé" } else { "refusé" };
+        println!("{label} — enregistrement sur A {verdict}");
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("attestation") {
+        return attestation();
+    }
     if std::env::args().nth(1).as_deref() == Some("init") {
         return init();
     }

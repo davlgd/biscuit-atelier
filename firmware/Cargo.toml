@@ -1,0 +1,23 @@
+[package]
+name = "atelier-device"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+atelier-station = { path = ".." }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+overflow-checks = true
+
+# Use the dependency's standard release arithmetic profile. Application,
+# verifier, framing and all other packages retain checked overflow.
+[profile.release.package.curve25519-dalek]
+overflow-checks = false

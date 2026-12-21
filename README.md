@@ -1,2 +1,45 @@
-# biscuit-atelier
-Offline delegation with Biscuit, two station implementations and an ESP32-C5
+# Biscuit Atelier
+
+Run a delegation workshop with a shared French dashboard and an official Biscuit 7 issuer. Each ESP32-C5 decides locally using either [biscuit-c](https://github.com/davlgd/biscuit-c) or [biscuit-embedded](https://github.com/davlgd/biscuit-embedded). The board can work offline with a phone. Use disposable tokens on an isolated network.
+
+## Run locally
+
+Place the three checkouts side by side. The Cargo lockfile does not pin the sibling directory. Use Rust 1.100.1, Python 3.12 and Clang with ASan and UBSan.
+
+```sh
+git clone -b v0.11.0 https://github.com/davlgd/biscuit-c.git
+git clone -b v0.2.0 https://github.com/davlgd/biscuit-embedded.git
+git clone https://github.com/davlgd/biscuit-atelier.git
+cd biscuit-atelier
+python3 -m venv build/atelier-venv
+build/atelier-venv/bin/python -m pip install segno==1.6.6 pyserial==3.5
+sh examples/atelier/issuer.sh
+cargo test --locked
+cargo test --locked --release
+PATH="$PWD/build/atelier-venv/bin:$PATH" sh examples/atelier/test.sh
+```
+
+The tests use two independent station processes. Each of the four C/Rust pairings runs the same nine scenarios. A single sealed copy can be read by both. A restriction to A denies B. Revoking on A leaves the copy usable on B. Tests use synthetic peripherals and clocks.
+
+## Run on hardware
+
+Read the [installation and recovery notes](examples/atelier/README.md) before touching flash. Use an active ESP-IDF 6.1.1 environment with rust-src. The Rust build uses the official Dalek packages. Build one or both images from this checkout.
+
+```sh
+sh examples/atelier/build.sh A c
+sh examples/atelier/build.sh B rust
+```
+
+Connect an installed station with `--port`. Optionally add a second one with `--peer`. Substitute actual serial devices.
+
+```sh
+build/atelier-venv/bin/python examples/atelier/demo.py --port /dev/ttyACM0 --peer /dev/ttyACM1
+```
+
+Open [the dashboard](http://127.0.0.1:8765/). Select a grant and choose **Comparer les deux stations**. Each board receives the same sealed read over USB. Results show the station, status, device timer, free heap and minimum task stack margin. Timers and task stacks cover different work in C and Rust. These readings illustrate individual requests. Use controlled benchmarks for performance claims.
+
+Only the primary station receives management commands. Revocation and history are local to each board. A comparison is sequential and cannot roll back a previous read. The phone QR uses the primary station's network file. Never publish build directories, tokens, credentials or binaries. This demo trusts USB and uses plain HTTP on the local radio network.
+
+## Contribute
+
+Adapted from [the original C workshop](https://github.com/davlgd/biscuit-c/tree/2b1c747580702fc6dfb6d331eca8e4973e9c48ef/examples/atelier). See [Apache-2.0](LICENSE) and [review rules](AGENTS.md). AI-assisted contributions are welcome without mandatory disclosure. Contact the maintainer privately about security issues.

@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="fr">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Biscuit · Station autonome</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0 auto;
+      padding: 24px 20px;
+      max-width: 510px;
+      background: #f8f6ef;
+      color: #143b33;
+      font:
+        16px/1.5 system-ui,
+        sans-serif;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+    }
+    mark {
+      border-radius: 100%;
+      background: #ffa864;
+      font: bold 20px monospace;
+      padding: 6px 12px;
+      color: #143b33;
+    }
+    h1 {
+      font-size: 2rem;
+      line-height: 1.04;
+      letter-spacing: -0.05em;
+      margin: 28px 0 12px;
+    }
+    section {
+      padding: 21px;
+      border-radius: 20px;
+      margin-top: 22px;
+      background: #153e37;
+      color: white;
+    }
+    section[data-result="deny"] {
+      background: #772d26;
+    }
+    b {
+      display: block;
+      font-size: 1.65rem;
+      letter-spacing: -0.03em;
+    }
+    small {
+      display: block;
+      color: #546861;
+    }
+    button,
+    textarea {
+      width: 100%;
+      padding: 14px;
+      border: 1px solid #b9cac2;
+      border-radius: 14px;
+      color: inherit;
+      background: white;
+      font: inherit;
+      margin: 10px 0 0;
+    }
+    button {
+      font-weight: bold;
+      cursor: pointer;
+    }
+    button:first-child {
+      background: #ffb579;
+      border: 0;
+    }
+    button:disabled {
+      opacity: 0.55;
+    }
+    summary {
+      cursor: pointer;
+      font-weight: 600;
+    }
+    details {
+      margin-top: 24px;
+    }
+    input {
+      max-width: 100%;
+      margin-top: 14px;
+    }
+    textarea {
+      font: 13px monospace;
+    }
+  </style>
+  <header><mark>B</mark>Biscuit / ESP32-C5</header>
+  <h1>Station autonome</h1>
+  <small
+    >Le capteur mesure la puce. La température ambiante peut être
+    différente.</small
+  >
+  <section aria-live="polite">
+    <b id="decision">En attente</b>
+    <div id="detail">Présente un Biscuit scellé.</div>
+  </section>
+  <div id="commands">
+    <button data-op="read">Lire la température</button>
+    <button data-op="record">Enregistrer une mesure</button>
+    <button data-op="open">Ouvrir pour 30 secondes</button>
+  </div>
+  <details open>
+    <summary id="state">Charger un Biscuit</summary>
+    <small
+      >Fichier scellé ou texte base64url. Le jeton reste en mémoire dans cet
+      onglet.</small
+    >
+    <input type="file" id="file" />
+    <textarea
+      rows="4"
+      id="text"
+      aria-label="Biscuit scellé"
+      spellcheck="false"
+      autocomplete="off"
+    ></textarea>
+    <button id="load">Utiliser ce jeton</button>
+    <button id="forget">Oublier le jeton</button>
+  </details>
+  <script>
+    const $ = (s) => document.querySelector(s);
+    let token = "",
+      busy = false;
+    function show(name, message, ok = true) {
+      $("section").dataset.result = ok ? "allow" : "deny";
+      $("#decision").textContent = name;
+      $("#detail").textContent = message;
+    }
+    function buttons() {
+      document
+        .querySelectorAll("button,input,textarea")
+        .forEach((b) => (b.disabled = busy || Boolean(b.dataset.op && !token)));
+    }
+    let revision = 0;
+    function load(s) {
+      revision++;
+      s = s.trim();
+      token = s.length <= 2048 && /^[\w-]+={0,2}$/.test(s) ? s : "";
+      $("#text").value = $("#file").value = "";
+      $("#state").textContent = token
+        ? "Changer ou oublier le jeton"
+        : "Charger un Biscuit";
+      $("details").open = !token;
+      show(
+        token ? "Jeton chargé" : "En attente",
+        token
+          ? "Choisis une action pour le vérifier."
+          : "Présente un Biscuit scellé.",
+      );
+      buttons();
+    }
+    function fromLink() {
+      const fragment = location.hash.slice(1);
+      if (fragment) history.replaceState(null, "", location.pathname);
+      load(fragment);
+    }
+    window.addEventListener("hashchange", fromLink);
+    fromLink();
+    $("#file").onchange = async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      busy = true;
+      const start = revision;
+      buttons();
+      try {
+        const value = f.size <= 2050 ? await f.text() : "";
+        if (start === revision) load(value);
+      } catch {
+        if (start === revision) load("");
+      } finally {
+        busy = false;
+        buttons();
+      }
+    };
+    $("#load").onclick = () => load($("#text").value);
+    $("#forget").onclick = () => load("");
+    for (const b of document.querySelectorAll("[data-op]"))
+      b.onclick = async () => {
+        if (!token || busy) return;
+        busy = true;
+        buttons();
+        const start = revision;
+        const ctl = new AbortController(),
+          timer = setTimeout(() => ctl.abort(), 7000);
+        try {
+          const r = await fetch("/" + b.dataset.op, {
+            method: "POST",
+            body: token,
+            headers: { "X-Atelier": "1" },
+            signal: ctl.signal,
+          });
+          if (!r.ok) throw Error();
+          const d = await r.json(),
+            ok = d.status === "allow";
+          if (start !== revision) return;
+          let text =
+            {
+              revoked: "Branche révoquée",
+              deny: d.failed ? "Restriction du jeton" : "Droit absent",
+              storage: "Stockage indisponible",
+              sensor: "Capteur indisponible",
+            }[d.status] || "Jeton refusé ou limite atteinte";
+          if (ok)
+            text =
+              b.dataset.op === "open"
+                ? "Fenêtre ouverte pour 30 s"
+                : "Puce ≈ " +
+                  (d.temp / 10).toFixed(1).replace(".", ",") +
+                  " °C · " +
+                  d.count +
+                  " mesure(s) en mémoire";
+          show(
+            ok ? "Autorisé" : "Refusé",
+            text + " · Station " + d.station,
+            ok,
+          );
+        } catch {
+          if (start !== revision) return;
+          show(
+            "Résultat inconnu",
+            "Vérifie le Wi-Fi et lis la station avant de réessayer.",
+            false,
+          );
+        } finally {
+          clearTimeout(timer);
+          busy = false;
+          buttons();
+        }
+      };
+  </script>
+</html>

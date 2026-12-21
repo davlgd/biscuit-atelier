@@ -39,6 +39,8 @@ The station policies continue to reject external signatures.
 
 ## Run on hardware
 
+See the [single-board trial](C5.md) for observed decisions, timings and memory use.
+
 Read the [installation and recovery notes](examples/atelier/README.md) before touching flash. Use an active ESP-IDF 6.1.1 environment with rust-src. The Rust build uses the official Dalek packages. Build one or both images from this checkout.
 
 ```sh

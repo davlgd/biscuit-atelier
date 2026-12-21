@@ -69,7 +69,7 @@ fn invalid_inputs_have_no_reference_or_reading() {
         assert_ne!(s.run(b"read", input, false, &mut [0; 384], &mut Test), 0);
         let e = &s.history[s.next - 1];
         assert_eq!(e.status, "invalid");
-        assert!(e.prefix.is_none() && e.reading.is_none());
+        assert!(e.reference.is_none() && e.reading.is_none());
     }
     assert_eq!(s.run(b"activity", b"", true, &mut [0; 1], &mut Test), 0);
     assert_eq!(s.run(b"clear", b"CLEAR", true, &mut [0; 383], &mut Test), 0);

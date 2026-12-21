@@ -70,6 +70,8 @@ const create = (tag, value) => {
   return el;
 };
 const last = (n) => n.blocks.at(-1).id;
+const reference = (node, id = last(node)) =>
+  node.algorithm === "ed25519" ? id.slice(0, 16) : id.slice(-16);
 const listed = (b) => revoked.has(b.id) || revoked.has(b.equivalent);
 const blocked = (n) => n.blocks.some(listed);
 const temp = (n) => (n / 10).toFixed(1).replace(".", ",") + " °C";
@@ -166,7 +168,7 @@ function drawTree() {
           (node.sealed ? " · scellé" : "") +
           (blocked(node) ? " · révoqué" : "") +
           " · " +
-          last(node).slice(0, 8),
+          reference(node).slice(0, 8),
       );
       opt.value = String(nodes.indexOf(node));
       opt.selected = node === current;
@@ -236,7 +238,7 @@ function select(node, move = true) {
         "summary",
         (i ? "Bloc " + i : "Autorité") +
           " · " +
-          id.slice(0, 10) +
+          reference(node, id).slice(0, 10) +
           (listed(node.blocks[i]) ? " · révoqué" : ""),
       ),
       create("pre", source.trim()),
@@ -298,7 +300,7 @@ function save(sealed) {
   const a = document.createElement("a");
   a.download =
     "biscuit-" +
-    last(current).slice(0, 10) +
+    reference(current).slice(0, 10) +
     (sealed || current.sealed ? "-sealed" : "-open") +
     ".biscuit";
   a.href = URL.createObjectURL(
@@ -340,7 +342,7 @@ async function share() {
   text("#password", d.password);
   text(
     "#sharing",
-    current.name +
+    current.name + suiteLabel(current.algorithm) +
       " · Tous les droits et restrictions ci-dessous sont transmis.",
   );
   text("#scope", current.blocks.map((b) => b.source.trim()).join("\n"));
@@ -631,7 +633,7 @@ function renderActivity() {
     );
   for (const e of visible) {
     const row = create("details", "");
-    const local = nodes.filter((n) => e.ref && n.algorithm === e.alg && last(n).startsWith(e.ref));
+    const local = nodes.filter((n) => e.ref && n.algorithm === e.alg && reference(n) === e.ref);
     const unique = new Set(local.map(last)).size === 1;
     const label = unique
       ? local[0].name

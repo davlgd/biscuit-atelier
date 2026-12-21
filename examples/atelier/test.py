@@ -93,7 +93,10 @@ class Workshop(unittest.TestCase):
                 self.assertTrue(transfer(copy["share"], settings)["url"])
                 self.assertEqual(self.expect("read", copy, "allow")["alg"], alg)
                 self.assertEqual(self.expect("record", copy, "deny")["alg"], alg)
-                self.assertEqual(self.activity()[0]["alg"], alg)
+                event = self.activity()[0]
+                self.assertEqual(event["alg"], alg)
+                identifier = copy["blocks"][-1]["id"]
+                self.assertEqual(event["ref"], identifier[:16] if alg == "ed25519" else identifier[-16:])
                 self.assertEqual(self.expect("read", token["token"], "invalid")["alg"], "")
                 self.expect("+revoke", root, "stored")
                 self.send("REBOOT")

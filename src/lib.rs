@@ -48,7 +48,7 @@ struct Event {
     alg: &'static str,
     op: &'static str,
     status: &'static str,
-    prefix: Option<[u8; 8]>,
+    reference: Option<[u8; 8]>,
     reading: Option<i32>,
     usb: bool,
     failed: bool,
@@ -155,7 +155,7 @@ impl Station {
                 Ok(token) => (token, false),
                 Err(Error::Algorithm) => continue,
                 // Early revocation may precede the final signature. Verify
-                // the entire chain before publishing even a display prefix.
+                // the entire chain before publishing even a display reference.
                 Err(Error::Revoked) => (verify_with(raw, trust, &[], scratch).ok()?, true),
                 Err(_) => return None,
             };
@@ -218,7 +218,13 @@ impl Station {
             return "invalid";
         };
         e.alg = alg;
-        e.prefix = id.get(..8).and_then(|b| b.try_into().ok());
+        // Preserve Ed25519 display IDs and avoid shared DER headers.
+        e.reference = if tag == 0 {
+            id.first_chunk::<8>()
+        } else {
+            id.last_chunk::<8>()
+        }
+        .copied();
         e.peak = RAW + SCRATCH;
         if blocked || e.op == "revoke" {
             e.us = hw.now().saturating_sub(start);
@@ -304,8 +310,8 @@ impl Station {
                 e.status,
                 e.alg
             )?;
-            if let Some(prefix) = e.prefix {
-                for b in prefix {
+            if let Some(reference) = e.reference {
+                for b in reference {
                     write!(out, "{b:02x}")?;
                 }
             }

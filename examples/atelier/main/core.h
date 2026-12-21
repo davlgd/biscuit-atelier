@@ -48,7 +48,7 @@ static bool public_op(const char *op) {
   return !strcmp(op, "read") || !strcmp(op, "record") || !strcmp(op, "open");
 }
 
-enum { HISTORY = 20, ACTIVITY_BYTES = 4096, PREFIX = 8 };
+enum { HISTORY = 20, ACTIVITY_BYTES = 4096, REF_BYTES = 8 };
 typedef struct {
   uint64_t at, us;
   size_t peak;
@@ -56,7 +56,7 @@ typedef struct {
   int reading;
   bool show, usb;
   const char *alg;
-  char op[7], status[10], ref[2 * PREFIX + 1];
+  char op[7], status[10], ref[2 * REF_BYTES + 1];
 } event_row;
 
 static struct {
@@ -67,11 +67,11 @@ static struct {
 /* A display hint only. Never compare a truncated ID to authorize or revoke. */
 static void display_id(char *ref, const uint8_t *bytes) {
   static const char digits[] = "0123456789abcdef";
-  for (size_t i = 0; i < PREFIX; i++) {
+  for (size_t i = 0; i < REF_BYTES; i++) {
     ref[2 * i] = digits[bytes[i] >> 4];
     ref[2 * i + 1] = digits[bytes[i] & 15];
   }
-  ref[2 * PREFIX] = 0;
+  ref[2 * REF_BYTES] = 0;
 }
 
 /* The caller owns a dedicated USB buffer. Snapshot under the station lock,
@@ -141,7 +141,7 @@ typedef struct {
   int reading;
   bool show;
   const char *alg;
-  char ref[2 * PREFIX + 1];
+  char ref[2 * REF_BYTES + 1];
 } result;
 
 /* Only the USB command loop may submit management operations. */
@@ -232,9 +232,12 @@ static const char *act(const char *op, bs_span text, bool usb, result *out) {
   bs_decision d = out->decision;
   if (d.status != BS_OK)
     return revoke ? "invalid" : "error";
-  /* Only publish the copied prefix once this same input has verified. */
+  /* Only publish the display reference once this same input has verified. */
   out->alg = selected->name;
-  display_id(out->ref, last_id.bytes);
+  /* Keep Ed25519 display IDs stable. Skip the common DER header for
+   * ECDSA. valid_record guarantees at least REF_BYTES bytes. */
+  size_t offset = last_id.alg == BS_ALG_ED25519 ? 0 : last_id.len - REF_BYTES;
+  display_id(out->ref, last_id.bytes + offset);
   if (revoke)
     return d.kind == BS_DECISION_REVOKED ? "duplicate" : remember(&last_id);
   if (d.kind == BS_DECISION_REVOKED)
